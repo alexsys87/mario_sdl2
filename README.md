@@ -413,4 +413,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\gui_test.ps1
   принадлежат правообладателям; этот проект — учебная реконструкция без ROM в комплекте.
 - doppelganger — эталонный дизассемблер Super Mario Bros. (имена и разметка данных).
 - BZK 6502 Disassembler, FCEUX, TASVideos и авторы записей.
+- Sean Barrett (nothings.org) — библиотека stb_image.h (public domain, загрузка PNG/BMP/TGA для мод-паков,
+  https://github.com/nothings/stb).
 - Авторы SDL2 и winlibs MinGW-w64.
