@@ -1,20 +1,45 @@
 /* Software NES-style renderer: CHR tiles, original metatiles and sprite tiles -> RGB -> SDL texture. */
 #include "render.h"
 #include "assets.h"
+#include "filter.h"
+#include "modpack.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static SDL_Texture *g_tex;
+static SDL_Texture *g_tex_2x;
+static SDL_Texture *g_tex_4x;
 static uint8_t g_fb[SCREEN_W * SCREEN_H * 3];
+static uint8_t g_fb_2x[SCREEN_W * 2 * SCREEN_H * 2 * 3];
+static uint8_t *g_fb_4x;
+static uint8_t *g_render_fb = g_fb;
+static int g_render_w = SCREEN_W;
+static int g_render_h = SCREEN_H;
+static int g_render_scale = 1;
+static int g_theme = MOD_THEME_GROUND;
 static const uint8_t *g_pal;
 static int g_backdrop_override = -1;
 
 static void put_px(int x, int y, uint8_t nes_color) {
     if (x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H) return;
-    uint8_t *p = g_fb + ((size_t)y * SCREEN_W + (size_t)x) * 3;
     const uint8_t *rgb = NES_PALETTE[nes_color & 0x3F];
-    p[0] = rgb[0]; p[1] = rgb[1]; p[2] = rgb[2];
+    int s = g_render_scale;
+    if (s == 1) {
+        uint8_t *p = g_render_fb + ((size_t)y * (size_t)g_render_w + (size_t)x) * 3u;
+        p[0] = rgb[0]; p[1] = rgb[1]; p[2] = rgb[2];
+        return;
+    }
+    int base_x = x * s, base_y = y * s;
+    for (int dy = 0; dy < s; dy++) {
+        uint8_t *row = g_render_fb + ((size_t)(base_y + dy) * (size_t)g_render_w + (size_t)base_x) * 3u;
+        for (int dx = 0; dx < s; dx++) {
+            row[dx * 3 + 0] = rgb[0];
+            row[dx * 3 + 1] = rgb[1];
+            row[dx * 3 + 2] = rgb[2];
+        }
+    }
 }
 
 /* Fill a rectangle with the universal backdrop colour (what shows through the blank BG tile
@@ -28,15 +53,22 @@ static void fill_rect_backdrop(int x0, int y0, int w, int h) {
 static void clear_screen(void) {
     uint8_t ci = g_backdrop_override >= 0 ? (uint8_t)g_backdrop_override : (g_pal ? g_pal[0] : 0);
     const uint8_t *rgb = NES_PALETTE[ci & 0x3F];
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
-        g_fb[i * 3 + 0] = rgb[0]; g_fb[i * 3 + 1] = rgb[1]; g_fb[i * 3 + 2] = rgb[2];
+    int total = g_render_w * g_render_h;
+    for (int i = 0; i < total; i++) {
+        g_render_fb[i * 3 + 0] = rgb[0];
+        g_render_fb[i * 3 + 1] = rgb[1];
+        g_render_fb[i * 3 + 2] = rgb[2];
     }
 }
 
-/* Draw one 8x8 CHR tile. In SMB pattern table 1 ($1000) holds BG tiles (font, blocks),
- * pattern table 0 ($0000) holds sprites (Mario, enemies, power-ups). */
+/* Draw one 8x8 CHR tile (or scaled RGBA tile from the active mod pack).
+ * table 0 = BG tiles, table 1 = sprite tiles. */
 static void draw_tile(int table, int tile, int x, int y, int pal_idx, int flip_h, int flip_v, int clip_y) {
     if (tile < 0 || tile >= 256 || tile == 0xFC || tile == 0xFF) return;
+    if (modpack_draw_tile(g_render_fb, g_render_w, g_render_h, g_render_scale,
+                          g_theme, table, pal_idx, tile, x, y, flip_h, flip_v, clip_y)) {
+        return;
+    }
     const uint8_t *src = CHR_ROM + (table ? 0 : 0x1000) + tile * 16;
     const uint8_t *pal = g_pal;
     if (table == 0) pal = g_pal + pal_idx * 4;
@@ -1184,6 +1216,29 @@ static void draw_intro(const Game *g) {
 
 void render_frame(SDL_Renderer *ren, const Game *g) {
     if (!ren || !g_tex) return;
+    /* Select active mod pack theme (ground, underground, castle, water). */
+    g_theme = MOD_THEME_GROUND;
+    if ((g->mode == GM_PLAY || g->mode == GM_DEAD || g->mode == GM_CLEAR) && g->lvl) {
+        if (g->lvl->area_type == 0) g_theme = MOD_THEME_WATER;
+        else if (g->lvl->area_type == 2) g_theme = MOD_THEME_UNDERGROUND;
+        else if (g->lvl->area_type == 3) g_theme = MOD_THEME_CASTLE;
+    }
+
+    int ms = modpack_scale();
+    if (ms >= 4) {
+        if (!g_fb_4x) g_fb_4x = (uint8_t *)malloc((size_t)(SCREEN_W * 4) * (size_t)(SCREEN_H * 4) * 3u);
+        if (!g_tex_4x) g_tex_4x = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, SCREEN_W * 4, SCREEN_H * 4);
+        if (g_fb_4x && g_tex_4x) {
+            g_render_scale = 4; g_render_w = SCREEN_W * 4; g_render_h = SCREEN_H * 4; g_render_fb = g_fb_4x;
+        } else {
+            g_render_scale = 2; g_render_w = SCREEN_W * 2; g_render_h = SCREEN_H * 2; g_render_fb = g_fb_2x;
+        }
+    } else if (ms == 2 && g_tex_2x) {
+        g_render_scale = 2; g_render_w = SCREEN_W * 2; g_render_h = SCREEN_H * 2; g_render_fb = g_fb_2x;
+    } else {
+        g_render_scale = 1; g_render_w = SCREEN_W; g_render_h = SCREEN_H; g_render_fb = g_fb;
+    }
+
     switch (g->mode) {
     case GM_TITLE:
         draw_title(g);
@@ -1212,18 +1267,38 @@ void render_frame(SDL_Renderer *ren, const Game *g) {
         draw_play(g);
         break;
     }
-    SDL_UpdateTexture(g_tex, NULL, g_fb, SCREEN_W * 3);
+    FilterMode fm = filter_get();
+    SDL_ScaleMode sm = filter_uses_linear(fm) ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
+    SDL_Texture *use_tex = g_tex;
+    if (g_render_scale == 4 && g_tex_4x != NULL) {
+        SDL_UpdateTexture(g_tex_4x, NULL, g_fb_4x, SCREEN_W * 4 * 3);
+        use_tex = g_tex_4x;
+    } else if (g_render_scale == 2 && g_tex_2x != NULL) {
+        SDL_UpdateTexture(g_tex_2x, NULL, g_fb_2x, SCREEN_W * 2 * 3);
+        use_tex = g_tex_2x;
+    } else if (filter_scale(fm) == 2 && g_tex_2x != NULL) {
+        filter_apply_2x(fm, g_fb, SCREEN_W, SCREEN_H, g_fb_2x);
+        SDL_UpdateTexture(g_tex_2x, NULL, g_fb_2x, SCREEN_W * 2 * 3);
+        use_tex = g_tex_2x;
+    } else {
+        SDL_UpdateTexture(g_tex, NULL, g_fb, SCREEN_W * 3);
+    }
+    SDL_SetTextureScaleMode(use_tex, sm);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
-    SDL_RenderCopy(ren, g_tex, NULL, NULL);
+    SDL_RenderCopy(ren, use_tex, NULL, NULL);
 }
 
 bool render_init(SDL_Renderer *ren) {
     if (!ren) return false;
     g_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
-    return g_tex != NULL;
+    g_tex_2x = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, SCREEN_W * 2, SCREEN_H * 2);
+    return g_tex != NULL && g_tex_2x != NULL;
 }
 
 void render_shutdown(void) {
+    if (g_tex_4x) { SDL_DestroyTexture(g_tex_4x); g_tex_4x = NULL; }
+    if (g_fb_4x) { free(g_fb_4x); g_fb_4x = NULL; }
+    if (g_tex_2x) { SDL_DestroyTexture(g_tex_2x); g_tex_2x = NULL; }
     if (g_tex) { SDL_DestroyTexture(g_tex); g_tex = NULL; }
 }

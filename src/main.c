@@ -13,7 +13,9 @@
 
 #include "app.h"
 #include "devmenu.h"
+#include "filter.h"
 #include "game.h"
+#include "modpack.h"
 #include "gamepad.h"
 #include "help.h"
 #include "render.h"
@@ -157,7 +159,7 @@ static int run_smoke(App *app, const char *shot_path, const char *shot_title_pat
 int main(int argc, char *argv[]) {
     bool noaudio = false, maxspeed = false, hard_mode = false;
     int max_frames = 0, start_world = 0, start_level = 0;
-    const char *shot = NULL, *shot_title = NULL;
+    const char *shot = NULL, *shot_title = NULL, *start_mod = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             printf("Super Mario Bros. (own C11 + SDL2 port)\n"
@@ -168,13 +170,15 @@ int main(int argc, char *argv[]) {
                    "  --maxspeed         no frame pacing\n"
                    "  --frames N         quit after N frames\n"
                    "  --smoke-test       deterministic hidden-window smoke test\n"
+                   "  --filter NAME      video filter: off, linear, sharp, scanlines, scale2x, xbr2x, crt\n"
+                   "  --mod NAME         start with PNG mod pack from mods/NAME (or 'original')\n"
                    "  --shot FILE        smoke-test BMP screenshot of 1-1\n"
                    "  --shot-title FILE  smoke-test BMP screenshot of title\n"
                    "Player 1: arrows, Z = B (run/fire), X = A (jump), Enter = Start, Backspace/RShift = Select\n"
                    "Player 2: W/A/S/D, comma = B, period = A, K = Start, J = Select\n"
                    "Gamepad (SDL2 GameController, pad 1 = P1, pad 2 = P2): D-pad/left stick = move, "
                    "A = jump, B/X/LB/RB/triggers = run/fire, Start = Start/pause, Back = Select\n"
-                   "F1 = controls help (press F1 or any key to close), "
+                   "F1 = controls help (press F1 or any key to close), F2 = video filter, F3 = mod pack, "
 #if ENABLE_DEV_MENU
                    "F9 = developer menu, "
 #endif
@@ -185,6 +189,8 @@ int main(int argc, char *argv[]) {
         else if (!strcmp(argv[i], "--maxspeed")) maxspeed = true;
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) max_frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
+        else if (!strcmp(argv[i], "--filter") && i + 1 < argc) filter_set_by_name(argv[++i]);
+        else if (!strcmp(argv[i], "--mod") && i + 1 < argc) start_mod = argv[++i];
         else if (!strcmp(argv[i], "--shot-title") && i + 1 < argc) shot_title = argv[++i];
         else if (!strcmp(argv[i], "--level") && i + 1 < argc) {
             int w = 0, l = 0;
@@ -219,6 +225,8 @@ int main(int argc, char *argv[]) {
     if (hard_mode) g.hard_mode = true;
     if (start_world > 0) game_start(&g, 1, start_world, start_level);
     gamepad_init(); /* optional SDL2 GameControllers (hot-plug handled in the event loop) */
+    modpack_init();
+    if (start_mod) modpack_select_by_name(start_mod);
 
     bool running = true;
     int frames = 0;
@@ -234,6 +242,8 @@ int main(int argc, char *argv[]) {
             gamepad_handle_event(&ev);
             /* F1 = controls help (never while the dev menu is open: the menu swallows F1);
              * F9 = dev menu.  Both overlays freeze the game and consume Esc while open. */
+            if (filter_handle_event(&ev)) continue;
+            if (modpack_handle_event(&ev)) continue;
             if (!devmenu_is_open() && help_handle_event(&ev)) continue;
             if (devmenu_handle_event(&ev, &g)) continue;
             if (ev.type == SDL_KEYDOWN && !ev.key.repeat && ev.key.keysym.sym == SDLK_ESCAPE) { running = false; break; }
@@ -267,6 +277,8 @@ int main(int argc, char *argv[]) {
             devmenu_render(app.ren, &g);
             if (audio_ok) update_music(&g);
         }
+        filter_draw_toast(app.ren);
+        modpack_draw_toast(app.ren);
         SDL_RenderPresent(app.ren);
         frames++;
         if (max_frames > 0 && frames >= max_frames) break;
@@ -280,6 +292,7 @@ int main(int argc, char *argv[]) {
         }
     }
     gamepad_shutdown();
+    modpack_shutdown();
     if (sfx_available()) sfx_shutdown();
     render_shutdown();
     app_shutdown(&app);
