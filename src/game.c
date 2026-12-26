@@ -466,7 +466,7 @@ static void add_popup(Game *g, float x, float y, int value, int kind) {
     }
 }
 
-/* Floatey number point values (ScoreUpdateData / FloateyNumTileData, smbdis.asm 1262-1281):
+/* Floatey number point values (ScoreUpdateData / FloateyNumTileData, original code 1262-1281):
  * control indices 1..10 are 100, 200, 400, 500, 800, 1000, 2000, 4000, 5000, 8000; index
  * 11 ($0b) is the 1-UP floatey (no points). */
 static const int FLOATEY_POINTS[FLOATEY_CONTROL_1UP + 1] = {
@@ -5735,7 +5735,7 @@ static void update_player_tail(Game *g, GameInput in) {
 }
 
 /* ------------------------------------------------------------------ underwater player (2-2, 7-2)
- * Original routines (smbdis.asm): PlayerCtrlRoutine (5558), PlayerMovementSubs (5874),
+ * Original routines: PlayerCtrlRoutine (5558), PlayerMovementSubs (5874),
  * PlayerPhysicsSub / CheckForJumping / ProcJumping / InitJS (6042-6138), X_Physics (6139),
  * GetPlayerAnimSpeed (6195), ImposeFriction (6227), JumpSwimSub / ProcSwim (5922-5957),
  * MovePlayerHorizontally (7536), MovePlayerVertically / ImposeGravity (7586, 7704),

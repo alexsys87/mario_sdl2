@@ -269,28 +269,23 @@ mario_sdl2/
 
 ## Ассеты и уровни
 
-`tools/gen_assets.py` (Python 3, запускается только на этапе разработки) читает декодированные данные
-оригинала в соседних папках рабочего пространства:
-
-- `..\nes_disasm_kit\work\smb_levels.json` — сетки метатайлов, сущности, списки врагов 32 уровней и
-  `enemiesHard` (hard-mode записи потока врагов), генерируется `export_levels.js`;
-- `..\nes_disasm_kit\work\movies\title_nt.bin`, `title_pal.bin` — титульный экран;
-- `..\nes_disasm_kit\work\palette_builtin.h` — палитра NES 2C02;
-- `..\mario_disasm\CHR_ROM.chr` — 8 КБ CHR;
-- `..\mario_asm\src\mario.asm` — таблицы метатайлов, палитры зон и таймеры.
-
-и детерминированно записывает `src/assets.h` и `src/levels.h`. В готовом exe ROM не нужен: все данные
-вкомпилированы статическими массивами.
+`tools/gen_assets.py` (Python 3, запускается только на этапе разработки) собирает `src\assets.h` и
+`src\levels.h` из заранее извлечённых данных оригинала: сеток метатайлов, сущностей и списков врагов
+32 уровней, титульного экрана, палитры, 8 КБ CHR и таблиц метатайлов/палитр. Исходные данные в
+репозиторий не входят; путь к JSON-манифесту с их расположением задаётся переменной окружения
+`SMB_ASSET_MANIFEST` (ключи и формат — в docstring скрипта). Генерация детерминирована:
+повторный запуск даёт те же `src/assets.h` и `src/levels.h`. В готовом exe ROM и исходные данные не нужны:
+все ресурсы вкомпилированы статическими массивами.
 
 ## Звук (готовый IMA ADPCM, без рантайм-синтеза)
 
-В оригинале звук — поток команд регистрам NES APU. Lua-скрипты FCEUX (`nes_disasm_kit\work\movies\capture_smb_audio.lua`,
-`capture_music.lua`, `capture_hurry.lua`, `capture_water.lua`) снимают записи регистров `$4000–$400F` в
-`nes_disasm_kit\work\smb_audio\*.txt`, а `tools/gen_sfx.py` (чистый Python 3, ~50 с) прогоняет их через модель
-NES 2A03 (2 pulse, triangle, noise, frame sequencer, нелинейный микшер, HPF 90 Гц + LPF 14 кГц) и рендерит
-WAV 44,1 кГц mono S16 в `build\sfx_wav\`. Затем `tools/wav2h.py` кодирует их в стандартные **22,05 кГц mono
-4-бит IMA ADPCM WAV** и упаковывает в `src\sfx_pcm.h` (24 слота SFX, `SND_WAV_TABLE`) и `src\music_pcm.h`
-(14 клипов, `MUSIC_WAV_TABLE`); редактируемые ADPCM WAV лежат в `assets\audio\`.
+В оригинале звук — поток команд регистрам NES APU. Записи регистров `$4000–$400F`, снятые с FCEUX при
+игре в оригинал, прогоняются через `tools/gen_sfx.py` (чистый Python 3, ~50 с) через модель NES 2A03
+(2 pulse, triangle, noise, frame sequencer, нелинейный микшер, HPF 90 Гц + LPF 14 кГц) и рендерятся в
+WAV 44,1 кГц mono S16 в `build\sfx_wav\` (каталог с логами APU-регистров задаётся переменной окружения
+`SMB_APU_CAPTURE_DIR`). Затем `tools/wav2h.py` кодирует их в стандартные **22,05 кГц mono 4-бит IMA ADPCM
+WAV** и упаковывает в `src\sfx_pcm.h` (24 слота SFX, `SND_WAV_TABLE`) и `src\music_pcm.h` (14 клипов,
+`MUSIC_WAV_TABLE`); редактируемые ADPCM WAV лежат в `assets\audio\`.
 
 - **23 SFX/джингла** (+ тихий служебный слот `SND_INTRO`): прыжок, монета, топот, smack, разбитый кирпич,
   бонусы, огненный шар, 1-UP, уменьшение, смерть, флагшток, stage clear, game over, фейерверки, огонь и
@@ -307,7 +302,7 @@ WAV 44,1 кГц mono S16 в `build\sfx_wav\`. Затем `tools/wav2h.py` код
 - **Размер**: банк ADPCM ~3 МБ вместо ~22 МБ 16-бит PCM 44,1 кГц (~8× меньше сырых байт); exe ~6,1 МБ
   вместо ~25,1 МБ.
 
-Пересобрать звук (нужны логи FCEUX в `nes_disasm_kit\work\`):
+Пересобрать звук (нужен каталог с логами APU-регистров; путь — в `SMB_APU_CAPTURE_DIR`):
 
 ```powershell
 python tools\gen_sfx.py                  # WAV 44,1 кГц в build\sfx_wav\

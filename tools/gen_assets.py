@@ -1,20 +1,37 @@
 #!/usr/bin/env python3
-"""Development-time asset extractor for the own C11 + SDL2 Super Mario Bros. port.
+"""Development-time asset generator for the own C11 + SDL2 Super Mario Bros. port.
 
-Reads the decoded original game data (kept outside this project, in sibling folders):
-  - ../nes_disasm_kit/work/smb_levels.json    decoded level grids, entities and enemy lists
-  - ../nes_disasm_kit/work/movies/title_*.bin title screen nametable / palette capture
-  - ../nes_disasm_kit/work/palette_builtin.h  NES palette (2C02)
-  - ../mario_disasm/CHR_ROM.chr               8 KB CHR pattern tables of the original
-  - ../mario_asm/src/mario.asm                metatile tables and palettes (ca65 source)
-and writes src/assets.h and src/levels.h. Nothing from the ROM is read at runtime.
+Reads decoded original game data prepared locally (not part of this repository) through a JSON
+manifest whose path is taken from the environment variable SMB_ASSET_MANIFEST
+(default: ../smb_data/assets.json).  Manifest keys (relative paths resolve against the manifest
+directory):
+  levels      decoded level grids, entities and enemy lists
+  palette     built-in colour table (C header with PALETTE_BUILTIN)
+  title_nt    1 KB title screen tile map + attribute capture
+  title_pal   32-byte title screen palette capture
+  palettes    {"GROUND": file, "UNDERGROUND": file, "CASTLE": file} 32-byte area palette captures
+  asm         source with the metatile/palette tables and timers (ca65 syntax)
+  chr         8 KB tile pattern data of the original
+Writes src/assets.h and src/levels.h deterministically. Nothing from the ROM is read at runtime.
 """
 import json, os, pathlib, re, sys
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
 ROOT = PROJECT.parent
-WORK = ROOT / 'nes_disasm_kit' / 'work'
 OUT = PROJECT / 'src'
-ASM = (ROOT / 'mario_asm' / 'src' / 'mario.asm').read_text(encoding='utf-8', errors='replace').splitlines()
+MANIFEST = pathlib.Path(os.environ.get('SMB_ASSET_MANIFEST', str(ROOT / 'smb_data' / 'assets.json')))
+if not MANIFEST.exists():
+    raise SystemExit('input manifest not found: %s (set SMB_ASSET_MANIFEST)' % MANIFEST)
+BASE = MANIFEST.parent
+CFG = json.loads(MANIFEST.read_text(encoding='utf-8'))
+
+def input_path(key):
+    val = CFG.get(key)
+    if not val:
+        raise SystemExit('manifest key missing: ' + key)
+    p = pathlib.Path(val)
+    return p if p.is_absolute() else (BASE / p)
+
+ASM = input_path('asm').read_text(encoding='utf-8', errors='replace').splitlines()
 
 def parse_byte_values(body):
     vals = []
@@ -56,14 +73,14 @@ def label_bytes(label, max_count=None):
         raise SystemExit('label bytes not found: ' + label)
     return vals[:max_count] if max_count else vals
 
-# NES palette from old header (standard Mesen NES RGB)
-pal_txt = (WORK / 'palette_builtin.h').read_text(encoding='utf-8')
+# NES palette from the captured colour table (standard Mesen NES RGB)
+pal_txt = input_path('palette').read_text(encoding='utf-8')
 pal_nums = [int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]{2})', pal_txt.split('static const u8 PALETTE_BUILTIN')[1].split('};')[0])]
 if len(pal_nums) < 64 * 3:
     raise SystemExit('bad palette parse: %d' % len(pal_nums))
 nes_pal = [pal_nums[i*3:i*3+3] for i in range(64)]
 
-chr_bytes = (ROOT / 'mario_disasm' / 'CHR_ROM.chr').read_bytes()
+chr_bytes = input_path('chr').read_bytes()
 assert len(chr_bytes) == 8192
 
 mt = [label_bytes('Palette%d_MTiles' % i) for i in range(4)]
@@ -71,15 +88,15 @@ for i, m in enumerate(mt):
     assert len(m) % 4 == 0, (i, len(m))
     print('MTiles', i, len(m)//4)
 
-pal_files = {
-    'GROUND': 'pal_w0_a0_t1.bin',
-    'UNDERGROUND': 'pal_w0_a0_t2.bin',
-    'CASTLE': 'pal_w0_a4_t3.bin',
-}
+area_pal = CFG.get('palettes') or {}
 pals = {}
-for name, fn in pal_files.items():
-    d = (WORK / 'movies' / fn).read_bytes()
-    assert len(d) == 32, (fn, len(d))
+for name in ('GROUND', 'UNDERGROUND', 'CASTLE'):
+    fn = area_pal.get(name)
+    if not fn:
+        raise SystemExit('manifest palette missing: ' + name)
+    p = pathlib.Path(fn)
+    d = (p if p.is_absolute() else (BASE / p)).read_bytes()
+    assert len(d) == 32, (name, len(d))
     pals[name] = list(d)
 # Water: use data table + backdrop 22 (for future worlds; not used in World 1)
 wdata = label_bytes('WaterPaletteData', 35)
@@ -88,8 +105,8 @@ pals['WATER'] = [0x22] + wdata[4:35] if wdata[0] == 0x3f else None
 if len(pals['WATER']) != 32:
     pals['WATER'] = (pals['WATER'] + [0]*32)[:32]
 
-title_nt = (WORK / 'movies' / 'title_nt.bin').read_bytes()[:1024]
-title_pal = list((WORK / 'movies' / 'title_pal.bin').read_bytes())
+title_nt = input_path('title_nt').read_bytes()[:1024]
+title_pal = list(input_path('title_pal').read_bytes())
 assert len(title_pal) == 32
 
 def fmt_bytes(data, per=16, indent='    '):
@@ -147,7 +164,7 @@ a.append('#endif /* ASSETS_H */')
 print('assets.h', (OUT / 'assets.h').stat().st_size)
 
 # ---------------- levels.h ----------------
-j = json.loads((WORK / 'smb_levels.json').read_text(encoding='utf-8'))
+j = json.loads(input_path('levels').read_text(encoding='utf-8'))
 
 ENT_ITEM_BLOCK = 1
 ENT_HIDDEN_1UP = 2
@@ -496,7 +513,7 @@ water_meta = (5, 2, 0, water_w, water_area['endCol'], 400, water_grid_off, went_
 tun_area = next(a for a in j['areas'] if a['areaPtr'] == 2)
 tun_w = tun_area['width']
 tun_grid_off = len(grids)
-# RendTerr (smbdis.asm 3217-3224): for AreaType 0 (water) in World 8 the terrain fill uses the
+# RendTerr (original code 3217-3224): for AreaType 0 (water) in World 8 the terrain fill uses the
 # castle wall metatile $62 instead of TerrainMetatiles[0] ($69).  The decoded grid has $69 in
 # every terrain-filled cell of this area (all other tiles come from water/pipe objects), so
 # translate them to the original $62 green castle bricks.
@@ -510,7 +527,7 @@ for e in tun_area['entities']:
     elif t == 'scroll_lock':
         ents_pool.append((ENT_SCROLL_LOCK, e.get('col', 0), 0, 0, 0, 0, 0, 0))
 tent_count = len(ents_pool) - tent_start
-# Enemy stream E_WaterArea3 (smbdis.asm 4766-4769: 47 9b cb 07 fa 1d 86 9b 3a 87 56 07
+# Enemy stream E_WaterArea3 (original code 4766-4769: 47 9b cb 07 fa 1d 86 9b 3a 87 56 07
 # 88 1b 07 9d 2e 65 f0 ff) decoded with the ProcessEnemyData rules (page increments when bit 7
 # of the ID byte is set; $0e rows are area links, already captured above):
 #   page 1: x=320 y=112 $1b (short firebar, CW), x=448 y=176 $07 (Bloober),

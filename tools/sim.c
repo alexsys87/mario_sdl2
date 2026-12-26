@@ -4362,7 +4362,7 @@ int main(void) {
     }
 
     /* ---- 8-4 underwater tunnel enemy stream (E_WaterArea3, area pointer 2):
-     *   E_WaterArea3 bytes (smbdis.asm 4766-4769):
+     *   E_WaterArea3 bytes (original code 4766-4769):
      *     47 9b | cb 07 | fa 1d | 86 9b | 3a 87 | 56 07 | 88 1b | 07 9d | 2e 65 f0 | ff
      *   -> page 1: x=320 y=112 $1b, x=448 y=176 $07, x=496 y=160 $1d;
      *      page 2: x=640 y=96 $1b; page 3: x=816 y=160 $07, x=848 y=96 $07,
@@ -4383,7 +4383,7 @@ int main(void) {
         step(&g, in, 60);
         int in_tunnel = (enter_ok && g.lvl && g.lvl->grid_off == WATER_TUNNEL_LEVEL.grid_off &&
                          g.lvl->en_start == WATER_TUNNEL_LEVEL.en_start && g.lvl->en_count == 8);
-        /* RendTerr (smbdis.asm 3217-3224): AreaType 0 (water) in World 8 fills the terrain with
+        /* RendTerr (original code 3217-3224): AreaType 0 (water) in World 8 fills the terrain with
          * the castle wall metatile $62 instead of TerrainMetatiles[0] ($69).  The tunnel grid
          * must therefore be 676 green castle bricks ($62) plus water ($87 x558, $86 surface x4)
          * and pipes ($10..$15, $6b/$6c) - no $69 cells.  The firebar pivots stay at the original

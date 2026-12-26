@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """Render original Super Mario Bros. SFX/jingles/music to PCM using captured NES APU register writes.
 
-Input : nes_disasm_kit/work/smb_audio/*.txt  (frame, APU register, value logged from FCEUX while playing
-        the original game and triggering its own sound queues; see capture_smb_audio.lua,
-        capture_music.lua and capture_hurry.lua in nes_disasm_kit/work/movies)
+Input : captured APU register logs (one *.txt per clip: frame, APU register, value) recorded with
+        FCEUX while playing the original game; the directory is taken from the environment
+        variable SMB_APU_CAPTURE_DIR (default: ../apu_captures).
 Output: src/sfx_pcm.h, src/music_pcm.h (44.1 kHz mono S16 PCM arrays) and build/sfx_wav/*.wav for inspection.
 
 The APU model (2 pulse channels, triangle, noise, frame sequencer, nonlinear mixer) and the output
-high-pass/low-pass filter are the same generic NES 2A03 model used for our Battle City port.
+high-pass/low-pass filter are a generic NES 2A03 software model.
 """
 import math
+import os
 import struct
 import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CAP = ROOT.parent / 'nes_disasm_kit' / 'work' / 'smb_audio'
+CAP = Path(os.environ.get('SMB_APU_CAPTURE_DIR', str(ROOT.parent / 'apu_captures')))
 OUT_H = ROOT / 'src' / 'sfx_pcm.h'
 WAV_DIR = ROOT / 'build' / 'sfx_wav'
 
